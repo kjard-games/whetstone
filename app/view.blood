@@ -1,0 +1,212 @@
+/// Native `ui` view over the rendered stage plates: masthead, playfield overlays, controls.
+namespace whetstone
+
+// ── palette ────────────────────────────────────────────────────────────────
+
+priv fn paper() -> ui.Color { ui.Color.srgb(242u8, 234u8, 217u8, 1.0) }
+priv fn muted() -> ui.Color { ui.Color.srgb(158u8, 168u8, 180u8, 1.0) }
+priv fn amber() -> ui.Color { ui.Color.srgb(255u8, 190u8, 112u8, 1.0) }
+priv fn ember() -> ui.Color { ui.Color.srgb(201u8, 101u8, 47u8, 1.0) }
+priv fn ember_hi() -> ui.Color { ui.Color.srgb(228u8, 124u8, 63u8, 1.0) }
+priv fn ember_lo() -> ui.Color { ui.Color.srgb(166u8, 79u8, 34u8, 1.0) }
+priv fn steel() -> ui.Color { ui.Color.srgb(200u8, 214u8, 228u8, 1.0) }
+priv fn bar_bg() -> ui.Color { ui.Color.srgb(28u8, 34u8, 43u8, 1.0) }
+priv fn bar_hi() -> ui.Color { ui.Color.srgb(46u8, 54u8, 66u8, 1.0) }
+priv fn bar_lo() -> ui.Color { ui.Color.srgb(21u8, 26u8, 33u8, 1.0) }
+
+// ── root ───────────────────────────────────────────────────────────────────
+
+/// Draws the whole game view for `s`. The root is transparent so the CSS plates inside
+/// `#surface` show through; only HUD, copy and controls are painted here.
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    v.key(ui.KeyIn.Space, ui.Mods {}, .Primary)
+    v.key(ui.KeyIn.Enter, ui.Mods {}, .Primary)
+    let vp = v.vp()
+    let narrow = vp.w < 640.0
+    let pad_x = if vp.w < 520.0 { 14.0 } else { 24.0 }
+    let cw = std.f32.min(std.f32.max(240.0, vp.w - pad_x * 2.0), 960.0)
+    let ch = cw * 9.0 / 16.0
+    let root = v.style(ui.Style { pad: ui.Insets.xy(pad_x, 14.0) })
+    v.col("root", ui.Box { style: root, w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+        topbar(s, narrow, mut v)
+        stage(s, cw, ch, narrow, mut v)
+        controls(s, cw, narrow, mut v)
+    }
+}
+
+// ── top bar ────────────────────────────────────────────────────────────────
+
+priv fn topbar(s: Model, narrow: bool, mut v: ui.View<Msg>) {
+    v.row("top", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center, justify: .SpaceBetween }) { mut v =>
+        v.row("brand", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            v.rect("chip", ui.Box { style: v.style(ui.Style { bg: .Some(ember()), radius: 2.0 }), w: .Fixed(9.0), h: .Fixed(9.0) })
+            v.text("name", "  Rust to Mirror  ", v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), color: .Some(paper()) }))
+        }
+        let tag: str = if s.phase is .Intro {
+            if narrow { "  BLOOD · WASM  " } else { "  WHETSTONE · NO. 01  " }
+        } else if s.phase is .Honing {
+            let unit = if s.passes == 1u32 { "STROKE" } else { "STROKES" }
+            "  ${s.passes} $unit · ${s.clean} CLEAN  "
+        } else {
+            "  MIRROR POLISH  "
+        }
+        v.text("tag", tag, v.style(ui.Style { font: ui.Font.sized(if narrow { 9.5 } else { 10.5 }, ui.FACE_MONO), color: .Some(muted()) }))
+    }
+}
+
+// ── playfield ──────────────────────────────────────────────────────────────
+
+priv fn stage(s: Model, cw: f32, ch: f32, narrow: bool, mut v: ui.View<Msg>) {
+    v.stack("stage", ui.Box { w: .Fixed(cw), h: .Fixed(ch) }) { mut v =>
+        v.canvas("play", ui.Size { w: cw, h: ch }) { mut c, _ =>
+            paint(mut c, s)
+        }
+        if s.phase is .Intro {
+            let p = if narrow { 16.0 } else { 36.0 }
+            let copy = v.style(ui.Style { pad: ui.Insets { left: p, top: p, right: p, bottom: 0.0, specified: true } })
+            v.col("intro-copy", ui.Box { style: copy, w: .Fill, h: .Fill, gap: 4.0, align: .Start, justify: .Start }) { mut v =>
+                v.text("kicker", "  A STUDY IN PATIENCE  ", v.style(ui.Style { font: ui.Font.sized(if narrow { 9.0 } else { 10.5 }, ui.FACE_MONO), color: .Some(amber()) }))
+                v.text("title", "Rust to Mirror", v.style(ui.Style { font: ui.Font.sized(if narrow { 28.0 } else { 52.0 }, ui.FACE_SEMIBOLD), color: .Some(paper()) }))
+                let lede_style = v.style(ui.Style { font: ui.Font.sized(if narrow { 12.5 } else { 15.0 }, ui.FACE_REGULAR), color: .Some(muted()) })
+                v.col("lede", ui.Box { h: .Hug, gap: 1.0 }) { mut v =>
+                    v.text("l1", "A rusted blade, a wet stone.  ", lede_style)
+                    if narrow {
+                        v.text("l2", "Drag it across until it shines.  ", lede_style)
+                    } else {
+                        v.text("l2", "Drag it across, steady and even,  ", lede_style)
+                        v.text("l3", "until it shines.  ", lede_style)
+                    }
+                }
+            }
+        }
+        // Transparent interaction layer: click to start, drag to sharpen.
+        let hit = v.style(ui.Style {
+            bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), pad: ui.Insets.zero(),
+        })
+        v.button_box("hit", "", .Fill, .Fill, hit, .Tap)
+        if s.phase is .Intro {
+            v.describe_label("Start sharpening: click, or drag the rusty knife across the whetstone")
+        } else if s.phase is .Honing {
+            v.describe_label("Playfield: drag the knife left and right across the whetstone")
+        } else {
+            v.describe_label("Mirror polish reached. Razor sharp.")
+        }
+        v.on_drag { ev =>
+            if !(ev.rect.w > 1.0) || !(ev.rect.h > 1.0) { return .None }
+            let vx = (ev.x - ev.rect.x) / ev.rect.w * VW
+            let vy = (ev.y - ev.rect.y) / ev.rect.h * VH
+            .Some(.Drag(ev.kind, vx, vy))
+        }
+    }
+}
+
+// ── controls ───────────────────────────────────────────────────────────────
+
+priv fn controls(s: Model, cw: f32, narrow: bool, mut v: ui.View<Msg>) {
+    if narrow {
+        v.col("controls", ui.Box { w: .Fill, h: .Fixed(84.0), gap: 8.0, justify: .Center }) { mut v =>
+            if s.phase is .Honing {
+                let mw = (cw - 14.0) * 0.5
+                v.row("meters", ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
+                    meter("rust", "RUST", s.rust, ember(), mw, mut v)
+                    meter("edge", "EDGE", s.polish, steel(), mw, mut v)
+                }
+                v.row("action", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
+                    toast_text(s, true, mut v)
+                    ghost("Even stroke", .Auto, true, mut v)
+                }
+            } else if s.phase is .Intro {
+                v.row("action", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
+                    v.text("hint", "  Drag, steady and even.  ", hint_style(mut v))
+                    cta("Start sharpening", .Start, true, mut v)
+                }
+            } else {
+                v.row("action", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
+                    v.text("stats", "  ${stat_line(s)}  ", hint_style(mut v))
+                    cta("Sharpen again", .Restart, true, mut v)
+                }
+            }
+        }
+    } else {
+        v.row("controls", ui.Box { w: .Fill, h: .Fixed(46.0), gap: 12.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+            if s.phase is .Honing {
+                v.row("left", ui.Box { h: .Hug, gap: 18.0, align: .Center }) { mut v =>
+                    meter("rust", "RUST", s.rust, ember(), 124.0, mut v)
+                    meter("edge", "EDGE", s.polish, steel(), 124.0, mut v)
+                    toast_text(s, false, mut v)
+                }
+                ghost("Even stroke · Space", .Auto, false, mut v)
+            } else if s.phase is .Intro {
+                v.row("left", ui.Box { h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+                    v.text("hint", "  Press Start, then drag the blade across the stone.  ", hint_style(mut v))
+                }
+                cta("Start sharpening", .Start, false, mut v)
+            } else {
+                v.text("stats", "  ${stat_line(s)}  ", hint_style(mut v))
+                cta("Sharpen again", .Restart, false, mut v)
+            }
+        }
+    }
+}
+
+priv fn hint_style(mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(muted()) })
+}
+
+priv fn stat_line(s: Model) -> str {
+    let plural = if s.passes == 1u32 { "stroke" } else { "strokes" }
+    "${s.passes} $plural · ${s.clean} clean · ${secs_text(s.elapsed)} s"
+}
+
+priv fn toast_text(s: Model, compact: bool, mut v: ui.View<Msg>) {
+    if !(s.phase is .Honing) || s.toast is .Quiet || s.toast_t >= 1.35 { return }
+    let (label, ink) = match s.toast {
+        .Clean => ("  Clean stroke  ", amber())
+        .Fast => ("  Too fast — ease off  ", ember_hi())
+        .Slow => ("  Push harder  ", muted())
+        .Quiet => ("", muted())
+    }
+    v.text("toast", label, v.style(ui.Style { font: ui.Font.sized(if compact { 12.0 } else { 13.0 }, ui.FACE_MEDIUM), color: .Some(ink) }))
+}
+
+priv fn meter(key: str, label: str, value: f32, ink: ui.Color, width: f32, mut v: ui.View<Msg>) {
+    v.col("m-${key}", ui.Box { w: .Fixed(width), h: .Hug, gap: 5.0 }) { mut v =>
+        v.row("row", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.text("label", "  $label  ", v.style(ui.Style { font: ui.Font.sized(9.5, ui.FACE_MONO), color: .Some(muted()) }))
+            v.text("value", "${pct_text(value)}%  ", v.style(ui.Style { font: ui.Font.sized(10.5, ui.FACE_TABULAR_MONO), color: .Some(paper()) }))
+        }
+        v.stack("bar", ui.Box { w: .Fill, h: .Fixed(5.0) }) { mut v =>
+            v.rect("track", ui.Box { style: v.style(ui.Style { bg: .Some(bar_bg()), radius: 3.0 }), w: .Fill, h: .Fixed(5.0) })
+            let fw = ui.clamp01(value) * width
+            if fw > 0.5 {
+                v.rect("fill", ui.Box { style: v.style(ui.Style { bg: .Some(ink), radius: 3.0 }), w: .Fixed(fw), h: .Fixed(5.0) })
+            }
+        }
+    }
+}
+
+priv fn cta(label: str, msg: Msg, compact: bool, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style {
+        bg: .Some(ember())
+        hover_bg: .Some(ember_hi())
+        pressed_bg: .Some(ember_lo())
+        color: .Some(ui.Color.srgb(255u8, 247u8, 236u8, 1.0))
+        font: ui.Font.sized(if compact { 12.5 } else { 13.0 }, ui.FACE_SEMIBOLD)
+        pad: ui.Insets.xy(if compact { 14.0 } else { 18.0 }, if compact { 8.0 } else { 10.0 })
+        radius: 999.0
+    })
+    v.button_styled("cta", label, st, msg)
+}
+
+priv fn ghost(label: str, msg: Msg, compact: bool, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style {
+        bg: .Some(bar_bg())
+        hover_bg: .Some(bar_hi())
+        pressed_bg: .Some(bar_lo())
+        color: .Some(paper())
+        font: ui.Font.sized(if compact { 12.0 } else { 12.5 }, ui.FACE_MEDIUM)
+        pad: ui.Insets.xy(if compact { 12.0 } else { 16.0 }, if compact { 8.0 } else { 9.0 })
+        radius: 999.0
+    })
+    v.button_styled("ghost", label, st, msg)
+}

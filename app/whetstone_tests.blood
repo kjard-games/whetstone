@@ -1,0 +1,120 @@
+/// Unit tests for the Rust to Mirror model: stroke quality, pointer drags, the full run.
+namespace whetstone
+
+priv fn press(mut m: Model, move msg: Msg) {
+    let cmds = ui.Cmds.new<Msg>()
+    let _ = on(mut m, move msg, move cmds)
+}
+
+priv fn step(mut m: Model, n: u64) {
+    for _ in 0..n { tick(mut m) }
+}
+
+test "stroke quality peaks at the ideal speed and clamps at the floor" {
+    assert quality(IDEAL_SPEED) == 1.0
+    assert quality(IDEAL_SPEED - 0.09) >= CLEAN_Q
+    assert quality(IDEAL_SPEED + 0.09) >= CLEAN_Q
+    assert quality(IDEAL_SPEED + 0.4) > quality(IDEAL_SPEED + 1.0)
+    assert quality(0.0) == 0.5
+    assert quality(99.0) == MIN_QUALITY
+}
+
+test "a fresh model rests on the intro with the knife centred" {
+    let m = Model {}
+    assert m.phase is .Intro
+    assert m.rust == 1.0 && m.polish == 0.0
+    assert m.u == 0.5 && !m.auto && !m.dragging
+}
+
+test "an even automatic stroke strips rust and scores clean" {
+    let m = Model {}
+    press(mut m, .Start)
+    assert m.phase is .Honing
+    press(mut m, .Auto)
+    assert m.auto
+    step(mut m, 90)
+    assert m.passes == 1u32 && m.clean == 1u32
+    assert m.toast is .Clean
+    assert m.polish > 0.10 && m.polish < 0.106
+    assert m.rust < 0.90
+    assert !m.auto
+}
+
+test "a violent drag is legal but scores too fast" {
+    let m = Model {}
+    press(mut m, .Start)
+    let kx = KX_MIN + m.u * SPAN
+    drag(mut m, .Start, kx - 150.0, 240.0)
+    assert m.dragging
+    drag(mut m, .Move, kx - 150.0 + SPAN * 0.8, 240.0)
+    step(mut m, 40)
+    drag(mut m, .End, 0.0, 0.0)
+    assert !m.dragging
+    assert m.passes == 1u32 && m.clean == 0u32
+    assert m.toast is .Fast
+    assert m.u > 0.9 && m.u <= 1.0
+    assert m.polish > 0.0 && m.polish < 0.05
+}
+
+test "a press far from the knife does not grab it" {
+    let m = Model {}
+    press(mut m, .Start)
+    drag(mut m, .Start, 900.0, 240.0)
+    assert !m.dragging
+    drag(mut m, .Move, 950.0, 240.0)
+    step(mut m, 5)
+    assert m.u == 0.24 && m.passes == 0u32
+}
+
+test "a reversed leg throws away its partial progress" {
+    let m = Model {}
+    press(mut m, .Start)
+    let kx = KX_MIN + m.u * SPAN
+    drag(mut m, .Start, kx - 120.0, 240.0)
+    drag(mut m, .Move, kx - 120.0 + SPAN * 0.35, 240.0)
+    step(mut m, 14)
+    assert m.leg_dist > 0.2
+    drag(mut m, .Move, kx - 120.0 + SPAN * 0.05, 240.0)
+    step(mut m, 20)
+    assert m.passes == 0u32
+    assert m.leg_dir < 0.0
+}
+
+test "ten clean automatic strokes finish the mirror" {
+    let m = Model {}
+    press(mut m, .Start)
+    loop (guard: u64 = 0u64) {
+        if m.phase is .Mirror || guard > 6000u64 { break guard }
+        if !m.auto { press(mut m, .Auto) }
+        tick(mut m)
+        continue(guard + 1u64)
+    }
+    assert m.phase is .Mirror
+    assert m.polish == 1.0 && m.rust == 0.0
+    assert m.passes == 10u32 && m.clean == 10u32
+    assert m.toast is .Quiet && !m.auto && !m.dragging
+    let embers = 0u64
+    for p in m.sparks { if p.kind == 2u8 && p.age < p.life { embers += 1u64 } }
+    assert embers > 12u64
+}
+
+test "primary alternates start, automatic stroke, and restart" {
+    let m = Model {}
+    press(mut m, .Primary)
+    assert m.phase is .Honing
+    press(mut m, .Primary)
+    assert m.auto
+    step(mut m, 90)
+    assert m.passes == 1u32
+    m.phase = .Mirror
+    press(mut m, .Primary)
+    assert m.phase is .Honing && m.polish == 0.0 && m.passes == 0u32
+}
+
+test "readouts round cleanly" {
+    assert pct_text(0.0) == "0"
+    assert pct_text(0.624) == "62"
+    assert pct_text(1.0) == "100"
+    assert secs_text(8.44) == "8.4"
+    assert secs_text(8.46) == "8.5"
+}

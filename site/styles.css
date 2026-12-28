@@ -1,0 +1,358 @@
+:root {
+  color-scheme: dark;
+  --ink: #0b0d12;
+  --ink-soft: #11141b;
+  --paper: #f2ead9;
+  --muted: #98a2ae;
+  --ember: #c9652f;
+  --amber: #ffb864;
+  --line: rgba(255, 255, 255, 0.08);
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+  --sans: system-ui, -apple-system, "Helvetica Neue", "Segoe UI", sans-serif;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+* { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  min-height: 100svh;
+  color: var(--paper);
+  font: 15px/1.55 var(--sans);
+  background:
+    radial-gradient(900px 520px at 82% -6%, rgba(201, 101, 47, 0.16), transparent 62%),
+    radial-gradient(760px 500px at 4% 22%, rgba(64, 98, 160, 0.12), transparent 60%),
+    linear-gradient(180deg, #0c0f15 0%, #090b0f 58%, #07080b 100%);
+  background-attachment: fixed;
+}
+
+.page {
+  width: min(100%, 1100px);
+  margin: 0 auto;
+  padding: 22px clamp(14px, 3vw, 30px) 48px;
+}
+
+.masthead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--paper);
+  font-weight: 620;
+  font-size: 13px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  text-decoration: none;
+}
+
+.brand__dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: var(--ember);
+  box-shadow: 0 0 14px rgba(255, 160, 84, 0.55);
+}
+
+.masthead__meta {
+  color: var(--muted);
+  font: 11px/1 var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* The ui.web host draws text, HUD and controls onto #back and #labels and mirrors controls
+   into #access. The photographic stage and knife live in #surface > .stage-art underneath. */
+.rig {
+  container-type: inline-size;
+  width: 100%;
+}
+
+#surface {
+  --cont: 46px;
+  --cw: min(calc(100cqw - 48px), 960px);
+  position: relative;
+  width: 100%;
+  height: calc(var(--cw) * 0.5625 + var(--cont) + 72px);
+  overflow: hidden;
+  border-radius: 20px;
+  outline: 1px solid var(--line);
+  background: #0b0d12;
+  box-shadow:
+    0 30px 80px -34px rgba(0, 0, 0, 0.9),
+    0 2px 0 rgba(255, 255, 255, 0.04) inset;
+  user-select: none;
+  touch-action: pan-y;
+  cursor: default;
+}
+
+@container (max-width: 639.98px) {
+  #surface { --cont: 84px; }
+}
+
+@container (max-width: 519.98px) {
+  #surface { --cw: calc(100cqw - 28px); border-radius: 16px; }
+}
+
+.stage-art {
+  position: absolute;
+  top: 48px;
+  left: 50%;
+  width: var(--cw);
+  height: calc(var(--cw) * 0.5625);
+  transform: translateX(-50%);
+  overflow: hidden;
+  border-radius: 14px;
+  background: #0b0d12;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.stage-art img { display: block; pointer-events: none; }
+
+.stage-art__stage,
+.stage-art__finale {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+}
+
+.stage-art__scene {
+  position: absolute;
+  inset: 0;
+  transition: opacity 650ms ease;
+}
+
+#surface[data-phase="2"] .stage-art__scene { opacity: 0; }
+
+.stage-art__knife {
+  position: absolute;
+  inset: 0;
+  transform: translateX(calc((var(--u, 0.5) - 0.5) * 30%));
+  will-change: transform;
+  transition: filter 180ms linear;
+}
+
+#surface[data-phase="0"] .stage-art__knife {
+  transition: transform 520ms cubic-bezier(0.2, 0.7, 0.2, 1), filter 180ms linear;
+}
+
+.stage-art__knife img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  transition: opacity 140ms linear;
+}
+
+#surface[data-stage="0"] .stage-art__knife img:nth-of-type(1),
+#surface[data-stage="1"] .stage-art__knife img:nth-of-type(2),
+#surface[data-stage="2"] .stage-art__knife img:nth-of-type(3),
+#surface[data-stage="3"] .stage-art__knife img:nth-of-type(4),
+#surface[data-stage="4"] .stage-art__knife img:nth-of-type(5),
+#surface[data-stage="5"] .stage-art__knife img:nth-of-type(6),
+#surface[data-stage="6"] .stage-art__knife img:nth-of-type(7) { opacity: 1; }
+
+.stage-art__shadow {
+  position: absolute;
+  left: 41%;
+  top: 54%;
+  width: 50%;
+  height: 12%;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(0, 0, 0, 0.62), rgba(0, 0, 0, 0.32) 50%, transparent 76%);
+  filter: blur(9px);
+}
+
+#surface[data-stage="4"] .stage-art__knife { filter: drop-shadow(0 0 9px rgba(190, 216, 246, 0.20)); }
+#surface[data-stage="5"] .stage-art__knife { filter: drop-shadow(0 0 14px rgba(190, 216, 246, 0.34)); }
+#surface[data-stage="6"] .stage-art__knife { filter: drop-shadow(0 0 20px rgba(204, 226, 250, 0.48)); }
+
+.stage-art__finale {
+  opacity: 0;
+  transition: opacity 900ms ease;
+}
+
+#surface[data-phase="2"] .stage-art__finale { opacity: 1; }
+
+#surface canvas,
+#access,
+#access-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+:is(#access, #access-overlay) button {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: transparent;
+  pointer-events: none;
+}
+
+:is(#access, #access-overlay) button:focus-visible {
+  outline: 1.5px solid var(--paper);
+  outline-offset: -5px;
+  border-radius: 12px;
+}
+
+@media (forced-colors: none) {
+  :is(#access, #access-overlay).blood-focus:not(.no-shapes) button:focus-visible { outline: none; }
+}
+:is(#access, #access-overlay).pointer-focus :is(input, button):focus { outline: none; }
+
+:is(#access, #access-overlay) input {
+  position: absolute;
+  top: 0;
+  left: 0;
+  min-width: 0;
+  border: 0;
+  padding: 0 10px;
+  border-radius: 6px;
+  background: transparent;
+  color: #efeff1;
+  font: 13px system-ui;
+  caret-color: #b9d5ff;
+  pointer-events: auto;
+  user-select: text;
+  touch-action: auto;
+  outline: none;
+}
+
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.error {
+  margin: 14px 0 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(201, 101, 47, 0.14);
+  border: 1px solid rgba(255, 180, 100, 0.28);
+  color: #ffd9b3;
+  font: 13px/1.5 var(--mono);
+  overflow-wrap: anywhere;
+}
+
+/* Editorial notes below the game */
+.notes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(16px, 3vw, 34px);
+  margin: clamp(28px, 4vw, 44px) 2px 0;
+}
+
+.note__n {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--amber);
+  font: 11px/1 var(--mono);
+  letter-spacing: 0.12em;
+}
+
+.note h2 {
+  margin: 0 0 6px;
+  font: 400 clamp(22px, 2.4vw, 29px)/1.1 var(--serif);
+  letter-spacing: -0.01em;
+  color: var(--paper);
+}
+
+.note p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+
+@media (max-width: 720px) {
+  .notes { grid-template-columns: 1fr; gap: 20px; }
+}
+
+/* Art plates */
+.plates {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(14px, 2.4vw, 24px);
+  margin-top: clamp(30px, 4.5vw, 52px);
+}
+
+.plate {
+  margin: 0;
+}
+
+.plate img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 14px;
+  outline: 1px solid var(--line);
+  background: #0d1016;
+}
+
+.plate figcaption {
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.plate figcaption strong {
+  color: var(--paper);
+  font-weight: 600;
+}
+
+code {
+  font: 0.92em/1 var(--mono);
+  color: #f0d9bd;
+}
+
+@media (max-width: 720px) {
+  .plates { grid-template-columns: 1fr; }
+}
+
+.colophon {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px 28px;
+  margin-top: clamp(30px, 4vw, 46px);
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.colophon p { margin: 0; max-width: 62ch; }
+.colophon a { color: var(--paper); text-decoration: none; border-bottom: 1px solid rgba(255, 255, 255, 0.2); }
+.colophon a:hover { border-color: var(--amber); color: var(--amber); }

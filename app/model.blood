@@ -1,0 +1,438 @@
+/// Rust to Mirror: game model, fixed-step simulation, particle pool and input reducer.
+/// Coordinates are logical pixels on a 960 × 540 board; the canvas painter scales them.
+namespace whetstone
+
+// ── board geometry ─────────────────────────────────────────────────────────
+
+const VW: f32 = 960.0
+const VH: f32 = 540.0
+// The Baku stage plate is 1280 × 720 mapped onto the 960 × 540 board. The CSS knife layer
+// translates by (u - 0.5) × 30% of the stage width = (u - 0.5) × 288 board px.
+const KX_MIN: f32 = 336.0
+const KX_MAX: f32 = 624.0
+const SPAN: f32 = 288.0
+const EDGE_TIP_X: f32 = -290.0
+const EDGE_TIP_Y: f32 = 186.0
+const EDGE_HEEL_X: f32 = -2.0
+const EDGE_HEEL_Y: f32 = 288.0
+const X_LEFT: f32 = 52.0
+const X_RIGHT: f32 = 932.0
+const TILT: f32 = 0.13
+const GRAB_RANGE: f32 = 250.0
+
+// ── tuning ─────────────────────────────────────────────────────────────────
+
+const DT: f32 = 1.0 / 60.0
+const AUTO_SPEED: f32 = 0.95
+const IDEAL_SPEED: f32 = 0.95
+const SPEED_TOLERANCE: f32 = 1.9
+const MIN_QUALITY: f32 = 0.3
+const LEG_PASS: f32 = 0.66
+const PASS_GAIN: f32 = 0.105
+const CLEAN_Q: f32 = 0.72
+const SPARKS: u64 = 36u64
+
+/// Where the run is in its three-act shape.
+@derive(Copy, Eq, Show)
+enum Phase {
+    Intro
+    Honing
+    Mirror
+}
+
+/// The last stroke's verdict, shown under the blade until the next pass.
+@derive(Copy, Eq, Show)
+enum Toast {
+    Quiet
+    Clean
+    Fast
+    Slow
+}
+
+/// One spark, rust fleck or gold ember. Dead when `age >= life`.
+@derive(Copy)
+struct Spark {
+    x: f32 = 0.0
+    y: f32 = 0.0
+    vx: f32 = 0.0
+    vy: f32 = 0.0
+    age: f32 = 1.0
+    life: f32 = 1.0
+    size: f32 = 1.0
+    kind: u8 = 0u8
+}
+
+/// Everything the game remembers between frames.
+struct Model {
+    phase: Phase = .Intro
+    rust: f32 = 1.0
+    polish: f32 = 0.0
+    passes: u32 = 0u32
+    clean: u32 = 0u32
+    elapsed: f32 = 0.0
+    t: f32 = 0.0
+    u: f32 = 0.5
+    target: f32 = 0.5
+    dragging: bool = false
+    grab_x: f32 = 0.0
+    grab_u: f32 = 0.0
+    auto: bool = false
+    auto_dir: f32 = 1.0
+    leg_dir: f32 = 0.0
+    leg_dist: f32 = 0.0
+    leg_time: f32 = 0.0
+    speed: f32 = 0.0
+    contact: f32 = 0.0
+    toast: Toast = .Quiet
+    toast_t: f32 = 1.0
+    sparks: [Spark; 36] = [Spark {}; 36]
+    cursor: u32 = 0u32
+    grind_acc: f32 = 0.0
+    ember_acc: f32 = 0.0
+    rng: u32 = 0x9e37_79b9u32
+    spin: f32 = 0.0
+}
+
+/// Messages: buttons, pointer drags on the playfield, shortcuts and the 60 Hz tick.
+@derive(Copy, Eq)
+enum Msg {
+    Start
+    Restart
+    Primary
+    Auto
+    Tap
+    Drag(ui.DragKind, f32, f32)
+    Tick
+}
+
+// ── reducer ────────────────────────────────────────────────────────────────
+
+pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Start => {
+            if s.phase is .Intro && begin(mut s) { schedule(mut cmds) }
+        }
+        .Restart => {
+            if s.phase is .Mirror && begin(mut s) { schedule(mut cmds) }
+        }
+        .Primary => {
+            if s.phase is .Honing {
+                start_auto(mut s)
+            } else if begin(mut s) {
+                schedule(mut cmds)
+            }
+        }
+        .Auto => {
+            if s.phase is .Honing && !s.auto && !s.dragging { start_auto(mut s) }
+        }
+        .Tap => {
+            if s.phase is .Intro && begin(mut s) { schedule(mut cmds) }
+        }
+        .Drag(kind, vx, vy) => drag(mut s, kind, vx, vy)
+        .Tick => {
+            tick(mut s)
+            if s.phase is .Honing || s.phase is .Mirror { schedule(mut cmds) }
+        }
+    }
+    cmds
+}
+
+priv fn schedule(mut cmds: ui.Cmds<Msg>) {
+    cmds.after(std.time.millis(16), .Tick)
+}
+
+/// Starts a fresh run. Returns false when a run is already in progress.
+priv fn begin(mut s: Model) -> bool {
+    if s.phase is .Honing { return false }
+    s.phase = .Honing
+    s.rust = 1.0
+    s.polish = 0.0
+    s.passes = 0u32
+    s.clean = 0u32
+    s.elapsed = 0.0
+    s.t = 0.0
+    s.u = 0.24
+    s.target = 0.24
+    s.dragging = false
+    s.grab_x = 0.0
+    s.grab_u = 0.26
+    s.auto = false
+    s.auto_dir = 1.0
+    s.leg_dir = 0.0
+    s.leg_dist = 0.0
+    s.leg_time = 0.0
+    s.speed = 0.0
+    s.contact = 0.0
+    s.toast = .Quiet
+    s.toast_t = 1.0
+    s.sparks = [Spark {}; 36]
+    s.cursor = 0u32
+    s.grind_acc = 0.0
+    s.ember_acc = 0.0
+    s.rng = 0x9e37_79b9u32
+    s.spin = 0.0
+    true
+}
+
+priv fn start_auto(mut s: Model) {
+    if s.auto || s.dragging { return }
+    s.auto = true
+    s.auto_dir = if s.u > 0.5 { -1.0 } else { 1.0 }
+    s.leg_dir = 0.0
+    s.leg_dist = 0.0
+    s.leg_time = 0.0
+}
+
+/// Pointer input. `vx`/`vy` are logical board coordinates from `DragEvent`.
+pub fn drag(mut s: Model, kind: ui.DragKind, vx: f32, vy: f32) {
+    if !(s.phase is .Honing) { return }
+    match kind {
+        .Start => {
+            let kx = KX_MIN + s.u * SPAN
+            if std.f32.abs(vx - kx) <= GRAB_RANGE && vy >= 180.0 && vy <= 535.0 {
+                s.dragging = true
+                s.auto = false
+                s.grab_x = vx
+                s.grab_u = s.u
+                s.target = s.u
+                s.leg_dir = 0.0
+                s.leg_dist = 0.0
+                s.leg_time = 0.0
+            }
+        }
+        .Move => {
+            if s.dragging {
+                let want = s.grab_u + (vx - s.grab_x) / SPAN
+                s.target = ui.clamp01(want)
+            }
+        }
+        .End | .Cancel => {
+            if s.dragging {
+                s.dragging = false
+                s.leg_dir = 0.0
+                s.leg_dist = 0.0
+                s.leg_time = 0.0
+            }
+        }
+    }
+}
+
+/// Advances the simulation by one fixed step.
+pub fn tick(mut s: Model) {
+    s.t += DT
+    s.spin += DT
+    s.toast_t += DT
+    step_sparks(mut s)
+    if s.phase is .Mirror {
+        s.ember_acc += 4.0 * DT
+        while s.ember_acc >= 1.0 {
+            s.ember_acc -= 1.0
+            emit_ember(mut s, 30.0 + rnd(mut s) * 900.0, 400.0 + rnd(mut s) * 110.0)
+        }
+        return
+    }
+    if !(s.phase is .Honing) { return }
+    s.elapsed += DT
+    let prev = s.u
+    if s.auto {
+        s.u += s.auto_dir * AUTO_SPEED * DT
+        if s.u >= 1.0 {
+            s.u = 1.0
+            s.auto_dir = -1.0
+            s.leg_dir = 0.0
+            s.leg_dist = 0.0
+            s.leg_time = 0.0
+        } else if s.u <= 0.0 {
+            s.u = 0.0
+            s.auto_dir = 1.0
+            s.leg_dir = 0.0
+            s.leg_dist = 0.0
+            s.leg_time = 0.0
+        }
+    } else if s.dragging {
+        let k = std.f32.min(1.0, DT * 26.0)
+        s.u += (s.target - s.u) * k
+        if std.f32.abs(s.target - s.u) < 0.0005 { s.u = s.target }
+    }
+    let du = s.u - prev
+    let adu = std.f32.abs(du)
+    if (s.auto || s.dragging) && adu > 0.00001 {
+        let dirn = if du > 0.0 { 1.0 } else { -1.0 }
+        if s.leg_dir != 0.0 && dirn != s.leg_dir {
+            s.leg_dist = 0.0
+            s.leg_time = 0.0
+        }
+        s.leg_dir = dirn
+        s.leg_dist += adu
+        s.leg_time += DT
+        let inst = adu / DT
+        s.speed += (inst - s.speed) * std.f32.min(1.0, DT * 12.0)
+        s.contact = std.f32.min(1.0, s.contact + DT * 8.0)
+        grind(mut s, dirn, inst)
+        if s.leg_dist >= LEG_PASS {
+            let v = s.leg_dist / std.f32.max(0.001, s.leg_time)
+            award(mut s, v)
+            s.leg_dist = 0.0
+            s.leg_time = 0.0
+            if s.auto { s.auto = false }
+        }
+    } else {
+        s.contact = std.f32.max(0.0, s.contact - DT * 6.0)
+        s.speed += (0.0 - s.speed) * std.f32.min(1.0, DT * 8.0)
+    }
+}
+
+/// Board-space y of the blade's cutting edge at horizontal position `x`, for a knife at `kx`.
+pub fn edge_y(kx: f32, x: f32) -> f32 {
+    let t = ui.clamp01((x - (kx + EDGE_TIP_X)) / (EDGE_HEEL_X - EDGE_TIP_X))
+    EDGE_TIP_Y + (EDGE_HEEL_Y - EDGE_TIP_Y) * t
+}
+
+/// Stroke quality from average leg speed (in stone-lengths per second).
+pub fn quality(v: f32) -> f32 {
+    let q = 1.0 - std.f32.abs(v - IDEAL_SPEED) / SPEED_TOLERANCE
+    if q < MIN_QUALITY { MIN_QUALITY } else if q > 1.0 { 1.0 } else { q }
+}
+
+/// A finished leg: polish rises, verdict lands, sparks burst, and a full mirror ends the run.
+priv fn award(mut s: Model, v: f32) {
+    let q = quality(v)
+    s.polish = std.f32.min(1.0, s.polish + q * PASS_GAIN)
+    s.rust = 1.0 - s.polish
+    s.passes += 1u32
+    s.toast_t = 0.0
+    if q >= CLEAN_Q {
+        s.clean += 1u32
+        s.toast = .Clean
+    } else if v > IDEAL_SPEED {
+        s.toast = .Fast
+    } else {
+        s.toast = .Slow
+    }
+    burst(mut s)
+    if s.polish >= 0.9995 {
+        s.polish = 1.0
+        s.rust = 0.0
+        s.phase = .Mirror
+        s.t = 0.0
+        s.dragging = false
+        s.auto = false
+        s.leg_dir = 0.0
+        s.leg_dist = 0.0
+        s.leg_time = 0.0
+        s.contact = 0.0
+        s.ember_acc = 0.0
+        s.toast = .Quiet
+        s.toast_t = 1.0
+        seed_embers(mut s)
+    }
+}
+
+// ── particles ──────────────────────────────────────────────────────────────
+
+@overflow(wrap)
+priv fn rng_step(x: u32) -> u32 {
+    let a = x ^ (x << 13u32)
+    let b = a ^ (a >> 17u32)
+    b ^ (b << 5u32)
+}
+
+priv fn rnd(mut s: Model) -> f32 {
+    s.rng = rng_step(s.rng)
+    (s.rng >> 8u32).to_f32() / 16777216.0
+}
+
+priv fn spawn(mut s: Model, x: f32, y: f32, vx: f32, vy: f32, life: f32, size: f32, kind: u8) {
+    let i = s.cursor.to_u64() % SPARKS
+    s.sparks[i] = Spark { x, y, vx, vy, age: 0.0, life, size, kind }
+    s.cursor = s.cursor + 1u32
+}
+
+/// Continuous sparks and rust flecks while the blade moves on the stone.
+priv fn grind(mut s: Model, dirn: f32, speed: f32) {
+    s.grind_acc += DT * (12.0 + speed * 34.0)
+    while s.grind_acc >= 1.0 {
+        s.grind_acc -= 1.0
+        let kx = KX_MIN + s.u * SPAN
+        let x = kx - 284.0 + rnd(mut s) * 268.0
+        let y = edge_y(kx, x) + rnd(mut s) * 8.0
+        if rnd(mut s) < s.rust * 0.72 {
+            spawn(mut s, x, y,
+                -dirn * (18.0 + rnd(mut s) * 70.0) + (rnd(mut s) - 0.5) * 26.0,
+                -(18.0 + rnd(mut s) * 70.0),
+                0.35 + rnd(mut s) * 0.5,
+                2.4 + rnd(mut s) * 2.6,
+                1u8)
+        } else {
+            spawn(mut s, x, y,
+                -dirn * (70.0 + rnd(mut s) * 240.0) + (rnd(mut s) - 0.5) * 50.0,
+                -(90.0 + rnd(mut s) * 250.0),
+                0.28 + rnd(mut s) * 0.5,
+                2.6 + rnd(mut s) * 3.0,
+                0u8)
+        }
+    }
+}
+
+/// A hot fan of sparks when a leg finishes.
+priv fn burst(mut s: Model) {
+    let kx = KX_MIN + s.u * SPAN
+    for _ in 0..12u64 {
+        let x = kx - 280.0 + rnd(mut s) * 262.0
+        let y = edge_y(kx, x) + rnd(mut s) * 6.0
+        let ang = -1.5708 + (rnd(mut s) - 0.5) * 2.3
+        let spd = 140.0 + rnd(mut s) * 310.0
+        spawn(mut s, x, y, std.f32.cos(ang) * spd, std.f32.sin(ang) * spd, 0.35 + rnd(mut s) * 0.6, 3.0 + rnd(mut s) * 3.0, 0u8)
+    }
+    for _ in 0..4u64 {
+        let x = kx - 280.0 + rnd(mut s) * 262.0
+        let y = edge_y(kx, x) + 3.0
+        spawn(mut s, x, y, (rnd(mut s) - 0.5) * 90.0, -(30.0 + rnd(mut s) * 80.0), 0.45 + rnd(mut s) * 0.5, 2.8 + rnd(mut s) * 3.0, 1u8)
+    }
+}
+
+priv fn emit_ember(mut s: Model, x: f32, y: f32) {
+    spawn(mut s, x, y, (rnd(mut s) - 0.5) * 18.0, -(9.0 + rnd(mut s) * 22.0), 2.0 + rnd(mut s) * 2.8, 2.6 + rnd(mut s) * 3.2, 2u8)
+}
+
+priv fn seed_embers(mut s: Model) {
+    for _ in 0..20u64 {
+        emit_ember(mut s, 40.0 + rnd(mut s) * 880.0, 120.0 + rnd(mut s) * 380.0)
+    }
+}
+
+priv fn step_sparks(mut s: Model) {
+    for p in mut s.sparks {
+        if p.age < p.life {
+            p.age += DT
+            if p.kind == 2u8 {
+                p.x += p.vx * DT + std.f32.sin(p.age * 2.1 + p.y * 0.03) * 11.0 * DT
+                p.y += p.vy * DT
+            } else {
+                p.vy += 880.0 * DT
+                p.x += p.vx * DT
+                p.y += p.vy * DT
+                let floor = 342.0
+                if p.kind == 0u8 && p.y > floor && p.vy > 0.0 {
+                    p.y = floor
+                    p.vy = -p.vy * 0.3
+                    p.vx = p.vx * 0.6
+                }
+            }
+        }
+    }
+}
+
+// ── readouts ───────────────────────────────────────────────────────────────
+
+pub fn pct_text(v: f32) -> str {
+    let n = (std.f32.max(0.0, std.f32.min(1.0, v)) * 100.0 + 0.5).to_u32()
+    "$n"
+}
+
+pub fn secs_text(v: f32) -> str {
+    let t = (std.f32.max(0.0, v) * 10.0 + 0.5).to_u32()
+    let whole = t / 10u32
+    let frac = t % 10u32
+    "$whole.$frac"
+}

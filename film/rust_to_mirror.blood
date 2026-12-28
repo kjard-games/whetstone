@@ -1,0 +1,133 @@
+/// Rust to Mirror — a single crimson-and-gold finale card for the Whetstone browser game.
+/// Set in 960 × 540 points: two-act title, blurred ember light, a diagonal glint.
+namespace bloodshot.rust_to_mirror
+
+priv const INK: ui.Color = ui.Color.srgb(9u8, 10u8, 13u8, 1.0)
+priv const PAPER: ui.Color = ui.Color.srgb(245u8, 237u8, 222u8, 1.0)
+priv const PAPER_DIM: ui.Color = ui.Color.srgb(184u8, 176u8, 164u8, 1.0)
+priv const GOLD: ui.Color = ui.Color.srgb(244u8, 196u8, 116u8, 1.0)
+priv const EMBER: ui.Color = ui.Color.srgb(201u8, 101u8, 47u8, 1.0)
+priv const CRIMSON: ui.Color = ui.Color.srgb(146u8, 26u8, 30u8, 1.0)
+priv const STEEL: ui.Color = ui.Color.srgb(206u8, 222u8, 240u8, 1.0)
+
+@derive(Copy)
+pub struct Card {
+    pub left: f32
+    pub kicker_w: f32
+    pub foot_w: f32
+}
+
+priv fn pill(mut v: ui.View<bloodshot.PreviewMsg>, key: str, x: f32, y: f32, w: f32, h: f32, ink: ui.Color) {
+    let _ = bloodshot.draw_panel_spec(mut v, key, ui.Rect.new(x, y, w, h), bloodshot.PanelSpec { radius: h * 0.5, fill: ink })
+}
+
+priv fn disc(mut v: ui.View<bloodshot.PreviewMsg>, key: str, x: f32, y: f32, r: f32, ink: ui.Color) {
+    let _ = bloodshot.draw_panel_spec(mut v, key, ui.Rect.new(x - r, y - r, 2.0 * r, 2.0 * r), bloodshot.PanelSpec { radius: r, fill: ink })
+}
+
+impl bloodshot.Painter for Card {
+    fn draw(r: Card, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        let t = sample.t_ns
+        let settle = bloodshot.ramp(t, 0u64, bloodshot.ms(520))
+        let breathe = 0.5 + 0.5 * std.f32.sin(bloodshot.secs(t) * 1.8)
+        let root_st = v.style(ui.Style { bg: .Some(INK) })
+        v.stack("root", ui.Box { style: root_st, w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade.crimson_halation())
+            stage.bleed_begin(v)
+
+            // 1. Ember atmosphere: big soft masses flattened behind a heavy defocus.
+            stage.layer_begin(v, bloodshot.gpu.LayerTransform { anchor_x: 480.0, anchor_y: 270.0, blur_px: 86.0, opacity: 0.92 })
+            disc(mut v, "fire-a", 760.0, 232.0, 214.0, ui.Color.with_alpha(CRIMSON, 0.72))
+            disc(mut v, "fire-b", 788.0, 290.0, 138.0, ui.Color.with_alpha(EMBER, 0.62))
+            disc(mut v, "fire-c", 690.0, 140.0, 118.0, ui.Color.with_alpha(STEEL, 0.20))
+            disc(mut v, "fire-d", 250.0, 470.0, 150.0, ui.Color.with_alpha(CRIMSON, 0.24))
+            stage.layer_end(v)
+
+            // 2. A diagonal glint: blurred halo under crisp taper strokes, right of the type.
+            stage.layer_begin(v, bloodshot.gpu.LayerTransform { anchor_x: 790.0, anchor_y: 290.0, rotate_deg: -29.0, blur_px: 26.0, opacity: 0.75 })
+            pill(mut v, "halo-a", 632.0, 276.0, 436.0, 28.0, ui.Color.with_alpha(GOLD, 0.42))
+            pill(mut v, "halo-b", 664.0, 282.0, 372.0, 16.0, ui.Color.with_alpha(PAPER, 0.55))
+            stage.layer_end(v)
+
+            stage.layer_begin(v, bloodshot.gpu.LayerTransform { anchor_x: 790.0, anchor_y: 290.0, rotate_deg: -29.0 })
+            pill(mut v, "gleam-a", 630.0, 286.5, 440.0, 7.0, ui.Color.with_alpha(GOLD, 0.62))
+            pill(mut v, "gleam-b", 670.0, 287.6, 360.0, 4.8, ui.Color.with_alpha(PAPER, 0.86))
+            pill(mut v, "gleam-c", 704.0, 288.6, 292.0, 2.6, ui.Color.with_alpha(STEEL, 1.0))
+            stage.layer_end(v)
+
+            // 3. The flare where the light breaks: a soft star at the slash midpoint.
+            stage.layer_begin(v, bloodshot.gpu.LayerTransform { anchor_x: 790.0, anchor_y: 290.0, blur_px: 10.0, opacity: 0.92 })
+            disc(mut v, "flare-core", 790.0, 290.0, 15.0 + 2.0 * breathe, ui.Color.with_alpha(PAPER, 0.92))
+            pill(mut v, "flare-h", 736.0, 288.2, 108.0, 3.6, ui.Color.with_alpha(PAPER, 0.9))
+            pill(mut v, "flare-v", 788.2, 236.0, 3.6, 108.0, ui.Color.with_alpha(PAPER, 0.9))
+            stage.layer_end(v)
+            disc(mut v, "star-a", 698.0, 336.0, 8.0, ui.Color.with_alpha(GOLD, 0.85))
+            disc(mut v, "star-b", 874.0, 250.0, 6.0, ui.Color.with_alpha(GOLD, 0.8))
+            disc(mut v, "star-c", 918.0, 186.0, 4.0, ui.Color.with_alpha(PAPER, 0.9))
+            disc(mut v, "star-d", 900.0, 322.0, 5.0, ui.Color.with_alpha(STEEL, 0.7))
+            // A few drifting dust motes.
+            for i in 0..7u64 {
+                let ph = i.to_f32() * 1.7
+                let x = 650.0 + i.to_f32() * 34.0 + std.f32.sin(ph + breathe * 2.0) * 6.0
+                let y = 392.0 - i.to_f32() * 18.0 + std.f32.cos(ph * 1.3 + breathe) * 5.0
+                let rad = 1.6 + (i % 3u64).to_f32() * 0.9
+                disc(mut v, "mote-$i", x, y, rad, ui.Color.with_alpha(if i % 2u64 == 0u64 { GOLD } else { EMBER }, 0.5))
+            }
+
+            stage.bleed_end(v)
+
+            // 4. Title block, left-aligned to a shared edge.
+            let kicker_st = bloodshot.TypeStyle.new(11.0, ui.FACE_SEMIBOLD, GOLD).tracking(0.16)
+            stage.type_line(mut v, "kicker", "MIRROR POLISH · NO. 05", r.left, 70.0, kicker_st)
+            pill(mut v, "rule", r.left, 98.0, 46.0, 2.4, GOLD)
+
+            let headline = bloodshot.TypeStyle.new(158.0, ui.FACE_SEMIBOLD, PAPER).tracking(-0.045)
+            let rise = (1.0 - settle) * 18.0
+            stage.layer_begin(v, bloodshot.gpu.LayerTransform { anchor_x: 480.0, anchor_y: 270.0, ty: rise, opacity: settle })
+            stage.type_line(mut v, "title-a", "RAZOR", r.left - 4.0, 122.0, headline)
+            stage.type_line(mut v, "title-b", "SHARP.", r.left - 4.0, 278.0, headline)
+            stage.layer_effect(bloodshot.gpu.LayerEffect.drop_shadow(bloodshot.gpu.DropShadow {
+                radius_px: 16.0, spread_px: 2.0, dx_px: 0.0, dy_px: 6.0, tint: ui.Color.with_alpha(CRIMSON, 0.85)
+            }))
+            stage.layer_end(v)
+
+            let sub_st = bloodshot.TypeStyle.new(15.5, ui.FACE_REGULAR, PAPER_DIM)
+            stage.type_line(mut v, "sub", "The rust is gone. Nothing left but light.", r.left + 4.0, 452.0, sub_st)
+
+            // 5. Footer marks.
+            let foot_st = bloodshot.TypeStyle.new(10.0, ui.FACE_MONO, ui.Color.with_alpha(PAPER_DIM, 0.75)).tracking(0.14)
+            stage.type_line(mut v, "foot", "KJARD GAMES · WHETSTONE", 960.0 - 64.0 - r.foot_w, 492.0, foot_st)
+        }
+    }
+}
+
+priv fn build_scene() -> bloodshot.Scene<Card> needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    let g = bloodshot.BeatGrid.new(120.0)
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Rust")
+    seq.seek(g.beat_ns(1))
+    let _ = seq.beat("Mirror")
+    seq.seek(g.beat_ns(3))
+    let foot = bloodshot.TypeStyle.new(10.0, ui.FACE_MONO, PAPER_DIM).tracking(0.14)
+    bloodshot.Scene<Card> {
+        title: "Rust to Mirror — Finale"
+        duration_ns: g.beat_ns(3)
+        tl: seq.compile_timeline()?
+        spec: bloodshot.CanvasSpec { shutter_samples: bloodshot.SubSamples(4u8), ..bloodshot.CanvasSpec.hd1080p60() }
+        rig: Card { left: 64.0, kicker_w: 0.0, foot_w: foot.width("KJARD GAMES · WHETSTONE") }
+        auto_glide: true
+        audio: []
+    }
+}
+
+pub fn rust_to_mirror_scene() -> bloodshot.Scene<Card> needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    build_scene()?
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        try { bloodshot.run_cli(rust_to_mirror_scene()?) } catch {
+            e => { std.sys.Stdio.eprintln("Rust to Mirror: ${e.detail}"); 1u8 }
+        }
+    }
+}

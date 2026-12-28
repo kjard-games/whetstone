@@ -1,0 +1,109 @@
+/// Native canvas overlay for the rendered stage: legibility scrims, direction chevrons,
+/// contact glow, sparks, rust dust and finale embers. The photographic stage and knife come
+/// from the Baku plates underneath; here we only draw what must react at 60 Hz.
+namespace whetstone
+
+priv fn col(r: u8, g: u8, b: u8, a: f32) -> ui.Color {
+    ui.Color.srgb(r, g, b, a)
+}
+
+priv fn pt(x: f32, y: f32, sx: f32, sy: f32) -> ui.canvas.Pt {
+    ui.canvas.Pt { x: x * sx, y: y * sy }
+}
+
+priv fn stroke(ink: ui.Color, w: f32, sx: f32) -> ui.canvas.StrokeStyle {
+    ui.canvas.StrokeStyle { width: std.f32.max(0.1, w * sx), ink, caps: ui.CAP_ROUND }
+}
+
+priv fn line(mut c: ui.canvas.Ctx, x0: f32, y0: f32, x1: f32, y1: f32, ink: ui.Color, w: f32, sx: f32, sy: f32) {
+    c.line(pt(x0, y0, sx, sy), pt(x1, y1, sx, sy), stroke(ink, w, sx))
+}
+
+/// A filled disc of diameter `d`, drawn as a near-zero line with round caps.
+priv fn disc(mut c: ui.canvas.Ctx, x: f32, y: f32, d: f32, ink: ui.Color, sx: f32, sy: f32) {
+    c.line(pt(x - 0.01, y, sx, sy), pt(x + 0.01, y, sx, sy), stroke(ink, d, sx))
+}
+
+priv fn quad_grad(mut c: ui.canvas.Ctx, x0: f32, y0: f32, x1: f32, y1: f32, top: ui.Color, bot: ui.Color, sx: f32, sy: f32) {
+    let a = pt(x0, y0, sx, sy)
+    let b = pt(x1, y0, sx, sy)
+    let d = pt(x1, y1, sx, sy)
+    let e = pt(x0, y1, sx, sy)
+    c.tri(a, b, d, top, top, bot, 0u32)
+    c.tri(a, d, e, top, bot, bot, 0u32)
+}
+
+/// Dims the photograph behind intro copy: a soft full wash, a left-side gradient and a top shade.
+priv fn scrim_intro(mut c: ui.canvas.Ctx, sx: f32, sy: f32) {
+    let dark = col(6u8, 8u8, 12u8, 1.0)
+    quad_grad(mut c, 0.0, 0.0, VW, VH, ui.Color.with_alpha(dark, 0.26), ui.Color.with_alpha(dark, 0.34), sx, sy)
+    // Left gradient: opaque-ish at the left edge, fading out by x = 690.
+    let a = pt(0.0, 0.0, sx, sy)
+    let b = pt(690.0, 0.0, sx, sy)
+    let d = pt(690.0, VH, sx, sy)
+    let e = pt(0.0, VH, sx, sy)
+    let strong = ui.Color.with_alpha(dark, 0.66)
+    let clear = ui.Color.with_alpha(dark, 0.0)
+    let edge = ui.Color.with_alpha(dark, 0.30)
+    c.tri(a, b, d, strong, clear, clear, 0u32)
+    c.tri(a, d, e, strong, clear, edge, 0u32)
+    // Top shade behind the kicker and title.
+    quad_grad(mut c, 0.0, 0.0, VW, 190.0, ui.Color.with_alpha(dark, 0.42), ui.Color.with_alpha(dark, 0.0), sx, sy)
+}
+
+/// Pulsing chevrons near the stone ends inviting a push left and right.
+priv fn chevrons(mut c: ui.canvas.Ctx, s: Model, sx: f32, sy: f32) {
+    let pulse = 0.22 + 0.20 * (0.5 + 0.5 * std.f32.sin(s.spin * 2.8))
+    let a = if s.dragging || s.auto { pulse * 0.4 } else { pulse }
+    let ink = col(255u8, 190u8, 112u8, a)
+    let y = 296.0
+    line(mut c, 134.0, y - 13.0, 118.0, y, ink, 3.2, sx, sy)
+    line(mut c, 118.0, y, 134.0, y + 13.0, ink, 3.2, sx, sy)
+    line(mut c, 828.0, y - 13.0, 844.0, y, ink, 3.2, sx, sy)
+    line(mut c, 844.0, y, 828.0, y + 13.0, ink, 3.2, sx, sy)
+}
+
+priv fn spark_field(mut c: ui.canvas.Ctx, s: Model, sx: f32, sy: f32) {
+    for i in 0..36u64 {
+        let sp = s.sparks[i]
+        if sp.age >= sp.life { continue }
+        let f = 1.0 - sp.age / sp.life
+        if sp.kind == 0u8 {
+            let ink = col(255u8, (150.0 + 100.0 * f).to_u8(), (46.0 + 180.0 * f * f).to_u8(), 0.92 * f)
+            disc(mut c, sp.x, sp.y, sp.size * (0.55 + 0.8 * f), ink, sx, sy)
+        } else if sp.kind == 1u8 {
+            disc(mut c, sp.x, sp.y, sp.size * (0.7 + 0.4 * f), col(138u8, 80u8, 42u8, 0.66 * f), sx, sy)
+        } else {
+            let flick = 0.72 + 0.28 * std.f32.sin(sp.age * 9.0 + sp.x * 0.07)
+            let env = std.f32.sin(std.f32.PI * ui.clamp01(sp.age / sp.life))
+            let a = ui.clamp01(env * flick)
+            disc(mut c, sp.x, sp.y, sp.size * 3.8, col(255u8, 190u8, 96u8, 0.10 * a), sx, sy)
+            disc(mut c, sp.x, sp.y, sp.size, col(255u8, 222u8, 152u8, 0.92 * a), sx, sy)
+        }
+    }
+}
+
+/// Contact glow at the blade's lower edge while grinding.
+priv fn contact_glow(mut c: ui.canvas.Ctx, s: Model, sx: f32, sy: f32) {
+    if s.contact <= 0.02 || !(s.phase is .Honing) { return }
+    let kx = KX_MIN + s.u * SPAN
+    let gx = kx - 150.0
+    let gy = edge_y(kx, gx) + 8.0
+    disc(mut c, gx, gy, 132.0, col(255u8, 172u8, 88u8, 0.05 * s.contact), sx, sy)
+    disc(mut c, gx, gy, 84.0, col(255u8, 180u8, 96u8, 0.08 * s.contact), sx, sy)
+    disc(mut c, gx, gy, 40.0, col(255u8, 204u8, 128u8, 0.13 * s.contact), sx, sy)
+    disc(mut c, gx, gy, 10.0, col(255u8, 240u8, 206u8, 0.5 * s.contact), sx, sy)
+}
+
+/// Paints the overlay for `s` onto a transparent canvas above the stage plates.
+pub fn paint(mut c: ui.canvas.Ctx, s: Model) {
+    let sx = c.bounds.w / VW
+    let sy = c.bounds.h / VH
+    if s.phase is .Intro {
+        scrim_intro(mut c, sx, sy)
+    } else if s.phase is .Honing {
+        chevrons(mut c, s, sx, sy)
+        contact_glow(mut c, s, sx, sy)
+    }
+    spark_field(mut c, s, sx, sy)
+}

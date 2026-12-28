@@ -1,0 +1,16 @@
+/index.html
+  Cache-Control: no-cache
+/surface.wasm
+  Cache-Control: no-cache
+/js/*
+  Cache-Control: no-cache
+/ui.wgsl
+  Cache-Control: public, max-age=86400
+/plates/*
+  Cache-Control: public, max-age=86400
+/hero-knife.png
+  Cache-Control: public, max-age=86400
+/mirror-card.png
+  Cache-Control: public, max-age=86400
+/*.png
+  Cache-Control: public, max-age=86400

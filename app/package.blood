@@ -1,0 +1,10 @@
+/// Rust to Mirror: a tiny wasm game that draws with `ui` and hosts through `ui.web`.
+Package {
+    name: "whetstone"
+    src: "."
+    deps: [
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "ui.web" }
+    ]
+    ffi: Ffi { symbols: ["open_surface", "close_surface", "step_surface", "edit_surface", "stage_state", "read_surface_*"] }
+}
